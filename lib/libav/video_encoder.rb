@@ -54,6 +54,7 @@ module LibAV
       raise EncodingError, "sws_scale converted #{scaled} rows, expected #{@height}" unless scaled == @height
 
       Native::Layout.write_int64(@frame, :frame, :pts, @frame_index)
+      Native::Layout.write_int64(@frame, :frame, :duration, 1)
       @frame_index += 1
       send_frame(@frame)
     end
@@ -154,6 +155,8 @@ module LibAV
 
         Native.check(result, "avcodec_receive_packet")
         begin
+          packet_duration = Native::Layout.read_int64(@packet, :packet, :duration)
+          Native::Layout.write_int64(@packet, :packet, :duration, 1) unless packet_duration.positive?
           @output.write_packet(@packet, time_base, stream)
         ensure
           Native.codec.av_packet_unref(@packet)

@@ -2,12 +2,14 @@
 
 module LibAV
   class VideoFrame
-    attr_reader :width, :height, :data
+    attr_reader :width, :height, :data, :pts
 
-    def initialize(width:, height:, data:)
+    def initialize(width:, height:, data:, pts: nil)
       @width = Integer(width)
       @height = Integer(height)
-      @data = data.to_str.b
+      @data = data.to_str
+      @data.force_encoding(Encoding::BINARY)
+      @pts = pts
     end
 
     def to_str
