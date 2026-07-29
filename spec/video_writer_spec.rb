@@ -56,4 +56,20 @@ RSpec.describe LibAV::VideoWriter do
       expect(stream.fetch("nb_frames").to_i).to eq(8)
     end
   end
+
+  it "releases native resources when flushing fails" do
+    Dir.mktmpdir do |directory|
+      writer = described_class.open(
+        File.join(directory, "cleanup.mp4"), width: 16, height: 16, fps: 24
+      )
+      encoder = writer.instance_variable_get(:@encoder)
+      output = writer.instance_variable_get(:@output)
+      allow(encoder).to receive(:flush).and_raise(LibAV::EncodingError, "flush failed")
+      expect(output).to receive(:close).and_call_original
+      expect(encoder).to receive(:close).and_call_original
+
+      expect { writer.close }.to raise_error(LibAV::EncodingError, "flush failed")
+      expect(writer).to be_closed
+    end
+  end
 end

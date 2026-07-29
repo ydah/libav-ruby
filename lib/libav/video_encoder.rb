@@ -9,20 +9,25 @@ module LibAV
       prores: %w[prores_ks prores_aw prores],
       png: %w[png]
     }.freeze
-    OPTION_CODECS = %i[h264 hevc vp9].freeze
+    CRF_CODECS = %i[h264 hevc vp9].freeze
+    PRESET_CODECS = %i[h264 hevc].freeze
+    DEFAULT_PIXEL_FORMATS = {
+      png: :rgba,
+      prores: :yuv422p10le
+    }.freeze
     MAX_DIMENSION = 32_768
 
     attr_reader :stream, :time_base
 
     def initialize(output, width:, height:, fps:, codec: :h264, bitrate: nil, crf: 18,
-                   preset: "medium", pixel_format: :yuv420p, gop: nil, **)
+                   preset: "medium", pixel_format: nil, gop: nil, **codec_options)
       @output = output
       @width = dimension(width, :width)
       @height = dimension(height, :height)
       @fps = positive_rational(fps, :fps)
       @codec_name = codec.to_sym
       @time_base = Rational(@fps.denominator, @fps.numerator)
-      @pixel_format = pixel_format.to_s
+      @pixel_format = (pixel_format || DEFAULT_PIXEL_FORMATS.fetch(@codec_name, :yuv420p)).to_s
       validate_subsampled_dimensions!
 
       @codec = find_encoder
@@ -31,7 +36,7 @@ module LibAV
       raise EncodingError, "avcodec_alloc_context3 returned NULL" if @context.null?
 
       configure_context(bitrate:, gop:)
-      configure_private_options(crf:, preset:)
+      configure_private_options(crf:, preset:, codec_options:)
       open_context
       allocate_conversion
       @frame_index = 0
@@ -100,12 +105,11 @@ module LibAV
       )
     end
 
-    def configure_private_options(crf:, preset:)
-      return unless OPTION_CODECS.include?(@codec_name)
-
+    def configure_private_options(crf:, preset:, codec_options:)
       private_data = Native::Layout.read_pointer(@context, :codec_context, :priv_data)
-      set_option(private_data, "crf", crf) unless crf.nil?
-      set_option(private_data, "preset", preset) unless preset.nil?
+      set_option(private_data, "crf", crf) if CRF_CODECS.include?(@codec_name) && !crf.nil?
+      set_option(private_data, "preset", preset) if PRESET_CODECS.include?(@codec_name) && !preset.nil?
+      codec_options.each { |name, value| set_option(private_data, name, value) }
     end
 
     def open_context
@@ -176,9 +180,13 @@ module LibAV
     end
 
     def set_option(target, name, value)
-      return if target.null?
+      raise ArgumentError, "#{@codec_name} encoder does not accept private options" if target.null?
 
-      Native.check(Native.util.av_opt_set(target, name, value.to_s, 0), "av_opt_set(#{name})")
+      option_name = name.to_s.tr("_", "-")
+      Native.check(
+        Native.util.av_opt_set(target, option_name, value.to_s, 0),
+        "av_opt_set(#{option_name})"
+      )
     end
 
     def dimension(value, name)

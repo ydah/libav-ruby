@@ -1,39 +1,204 @@
-# Libav
+# libav-ruby
 
-TODO: Delete this and the text below, and describe your gem
+`libav-ruby` provides frame-level Ruby bindings for the FFmpeg libraries. It
+encodes packed RGBA frames without starting an `ffmpeg` subprocess, decodes
+video to RGBA, and reads or writes interleaved f32 audio.
 
-Welcome to your new gem! In this directory, you'll find the files you need to be able to package up your Ruby library into a gem. Put your Ruby code in the file `lib/libav`. To experiment with that code, run `bin/console` for an interactive prompt.
+The current release supports FFmpeg 6 and 7 on 64-bit Ruby
+(`libavcodec` majors 60 and 61). The gem checks the complete FFmpeg library set
+at load time and raises `LoadError` for unsupported or mixed versions.
 
 ## Installation
 
-TODO: Replace `UPDATE_WITH_YOUR_GEM_NAME_IMMEDIATELY_AFTER_RELEASE_TO_RUBYGEMS_ORG` with your gem name right after releasing it to RubyGems.org. Please do not do it earlier due to security reasons. Alternatively, replace this section with instructions to install your gem from git if you don't plan to release to RubyGems.org.
+Install FFmpeg's shared libraries first:
 
-Install the gem and add to the application's Gemfile by executing:
+```sh
+# macOS
+brew install ffmpeg@7
 
-```bash
-bundle add UPDATE_WITH_YOUR_GEM_NAME_IMMEDIATELY_AFTER_RELEASE_TO_RUBYGEMS_ORG
+# Ubuntu
+sudo apt install \
+  libavcodec-dev libavformat-dev libavutil-dev \
+  libswscale-dev libswresample-dev
 ```
 
-If bundler is not being used to manage dependencies, install the gem by executing:
+Then add the gem:
 
-```bash
-gem install UPDATE_WITH_YOUR_GEM_NAME_IMMEDIATELY_AFTER_RELEASE_TO_RUBYGEMS_ORG
+```sh
+bundle add libav-ruby
 ```
 
-## Usage
+Homebrew's standard Intel and Apple Silicon `ffmpeg@6`/`ffmpeg@7` keg paths
+are detected automatically. For any other non-standard installation, set
+`LIBAV_LIBRARY_PATH` to the directory containing the shared libraries before
+requiring the gem.
 
-TODO: Write usage instructions here
+## Encode video
+
+Input is packed RGBA bytes, a `{width:, height:, data:}` Hash, or any object
+with `width`, `height`, and `data` methods.
+
+```ruby
+require "libav"
+
+width = 1_280
+height = 720
+
+LibAV::VideoWriter.open(
+  "output.mp4",
+  width: width,
+  height: height,
+  fps: 60,
+  codec: :h264,
+  crf: 18,
+  preset: "medium"
+) do |writer|
+  frames.each do |rgba|
+    writer << rgba
+  end
+end
+```
+
+Supported video codec names are `:h264`, `:hevc`, `:vp9`, `:prores`, and
+`:png`. The matching encoder must be present in the system FFmpeg build.
+H.264/HEVC use `yuv420p` by default, ProRes uses `yuv422p10le`, and PNG uses
+`rgba`. Extra keyword options are forwarded to the codec's FFmpeg option set;
+underscores in Ruby keyword names become hyphens.
+
+For a PNG sequence, use a numbered output pattern:
+
+```ruby
+LibAV::VideoWriter.open(
+  "frames/frame-%06d.png",
+  width: 640,
+  height: 480,
+  fps: 30,
+  codec: :png
+) { |writer| frames.each { |frame| writer << frame } }
+```
+
+### Async encoding
+
+Async mode overlaps rendering and encoding with a bounded queue of four
+frames. Input strings are copied before being queued.
+
+```ruby
+writer = LibAV::VideoWriter.open(
+  "output.mp4", width: 1_280, height: 720, fps: 60
+)
+writer.async = true
+frames.each { |frame| writer << frame }
+writer.close
+```
+
+An encoder-thread exception is re-raised by `push` or `close`.
+
+## Decode video
+
+`read_frame` returns a `LibAV::VideoFrame` with `width`, `height`, `data`, and
+`pts`. `data` is a packed RGBA String.
+
+```ruby
+LibAV::VideoReader.open("input.mp4") do |reader|
+  puts "#{reader.width}x#{reader.height} at #{reader.fps} fps"
+
+  reader.each_frame do |frame, pts_seconds|
+    texture.update(frame.data)
+  end
+
+  reader.seek(12.5)
+  frame = reader.read_frame
+end
+```
+
+Set `reader.reuse_buffer = true` to keep replacing the same decoded String.
+Previously returned frames then observe later decoded data, so this mode is
+intended for immediate uploads or other zero-retention processing.
+
+`fps`, `duration`, and `frame_count` are container metadata or estimates and
+can be `nil` when the input does not provide enough timing information.
+
+## Audio
+
+Add an AAC or Opus track by passing audio options when the video writer is
+opened. `push_audio` accepts packed, interleaved native-endian f32 PCM in
+arbitrary sample-aligned chunks, or an Array of floats.
+
+```ruby
+LibAV::VideoWriter.open(
+  "music-video.mp4",
+  width: 1_920,
+  height: 1_080,
+  fps: 60,
+  audio: {
+    codec: :aac,
+    sample_rate: 48_000,
+    channels: 2,
+    bitrate: 192_000
+  }
+) do |writer|
+  writer.push_audio(pcm_f32_stereo)
+  frames.each { |frame| writer << frame }
+end
+```
+
+Audio-only files use `AudioWriter`. WAV defaults to f32 PCM; other containers
+default to AAC.
+
+```ruby
+LibAV::AudioWriter.open(
+  "tone.wav", sample_rate: 48_000, channels: 2
+) { |writer| writer << pcm }
+
+LibAV::AudioReader.open("tone.wav") do |reader|
+  reader.each_frame do |frame, pts_seconds|
+    consume(frame.data, frame.samples)
+  end
+end
+```
+
+`AudioReader#read_samples` returns only the packed String.
+`AudioReader#each_chunk` yields the String and PTS instead of an `AudioFrame`.
+
+## Errors and logging
+
+Negative FFmpeg return codes become `LibAV::NativeError` instances with the
+native error string, numeric code, and operation name. EAGAIN and EOF remain
+internal control flow. Public objects have idempotent `close` methods, and all
+block-form `open` methods close in an `ensure`.
+
+FFmpeg logs are forwarded to `LibAV.logger`. The default logger writes warnings
+and errors to stderr.
+
+```ruby
+LibAV.logger = my_logger
+LibAV.log_level = :info
+```
+
+Levels are `:quiet`, `:panic`, `:fatal`, `:error`, `:warn`, `:info`,
+`:verbose`, `:debug`, and `:trace`. Set `LibAV.logger = nil` to discard logs.
 
 ## Development
 
-After checking out the repo, run `bin/setup` to install dependencies. Then, run `rake spec` to run the tests. You can also run `bin/console` for an interactive prompt that will allow you to experiment.
+```sh
+bundle install
+bundle exec rspec
+bundle exec gem build libav.gemspec
+```
 
-To install this gem onto your local machine, run `bundle exec rake install`. To release a new version, update the version number in `version.rb`, and then run `bundle exec rake release`, which will create a git tag for the version, push git commits and the created tag, and push the `.gem` file to [rubygems.org](https://rubygems.org).
+The integration specs create short media files in temporary directories and
+use `ffprobe` for container assertions. `native/abi_probe.c` prints the native
+offsets used by the version-specific layouts. Regenerate a layout against
+matching FFmpeg development headers with:
 
-## Contributing
-
-Bug reports and pull requests are welcome on GitHub at https://github.com/[USERNAME]/libav.
+```sh
+ruby native/generate_layout.rb \
+  --codec-major 61 \
+  --include /path/to/ffmpeg/include
+```
 
 ## License
 
-The gem is available as open source under the terms of the [MIT License](https://opensource.org/licenses/MIT).
+The gem is available under the MIT License. FFmpeg and optional encoders have
+their own licenses; the effective FFmpeg license depends on how the system
+libraries were built.

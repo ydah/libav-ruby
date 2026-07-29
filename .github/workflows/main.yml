@@ -12,17 +12,26 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     name: Ruby ${{ matrix.ruby }}
     strategy:
       matrix:
         ruby:
+          - '3.2'
+          - '3.3'
+          - '3.4'
           - '4.0'
 
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Install FFmpeg libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ffmpeg libavcodec-dev libavformat-dev libavutil-dev \
+            libswscale-dev libswresample-dev
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:

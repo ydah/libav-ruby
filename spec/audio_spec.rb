@@ -87,4 +87,21 @@ RSpec.describe "audio encoding and decoding" do
       writer.close
     end
   end
+
+  it "round-trips Opus in WebM when libopus is available" do
+    opus = LibAV::Native.codec.avcodec_find_encoder_by_name("libopus")
+    skip "libopus encoder is unavailable" if opus.null?
+
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "tone.webm")
+      LibAV::AudioWriter.open(
+        path, codec: :opus, sample_rate: SAMPLE_RATE, channels: CHANNELS
+      ) { |writer| writer << sine_wave(9_600) }
+
+      decoded_samples = LibAV::AudioReader.open(path) do |reader|
+        reader.each_frame.sum { |frame, _pts| frame.samples }
+      end
+      expect(decoded_samples).to eq(9_600)
+    end
+  end
 end

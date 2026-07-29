@@ -8,6 +8,7 @@ module LibAV
       @width = Integer(width)
       @height = Integer(height)
       @data = data.to_str
+      @data = @data.dup unless @data.encoding == Encoding::BINARY
       @data.force_encoding(Encoding::BINARY)
       @pts = pts
     end

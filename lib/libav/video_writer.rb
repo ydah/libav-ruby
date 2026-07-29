@@ -88,7 +88,8 @@ module LibAV
       rescue StandardError => caught
         error = caught
       ensure
-        error ||= close_resources
+        cleanup_error = close_resources
+        error ||= cleanup_error
         @closed = true
       end
       raise error if error

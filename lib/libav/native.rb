@@ -46,6 +46,7 @@ module LibAV
 
       def load!
         return if @loaded
+        raise LoadError, "libav-ruby requires a 64-bit Ruby process" unless FFI.type_size(:pointer) == 8
 
         @codec = library(:avcodec, [61, 60], allow_unversioned: true)
         attach(@codec, :avcodec_version, [], :uint)
@@ -223,14 +224,23 @@ module LibAV
 
       def library_candidates(component, majors, allow_unversioned:)
         base = COMPONENT_NAMES.fetch(component)
-        directory = ENV["LIBAV_LIBRARY_PATH"]
         names = majors.flat_map do |major|
           ["lib#{base}.#{major}.dylib", "lib#{base}.so.#{major}", "#{base}-#{major}.dll", "#{base}-#{major}"]
         end
-        names.concat(["lib#{base}.dylib", "lib#{base}.so", base]) if allow_unversioned || directory
-        return names unless directory
+        directories = library_directories
+        names.concat(["lib#{base}.dylib", "lib#{base}.so", base]) if
+          allow_unversioned || ENV["LIBAV_LIBRARY_PATH"]
+        directories.flat_map { |directory| names.map { |name| File.join(directory, name) } } + names
+      end
 
-        names.map { |name| File.join(directory, name) } + names
+      def library_directories
+        [
+          ENV["LIBAV_LIBRARY_PATH"],
+          "/opt/homebrew/opt/ffmpeg@7/lib",
+          "/opt/homebrew/opt/ffmpeg@6/lib",
+          "/usr/local/opt/ffmpeg@7/lib",
+          "/usr/local/opt/ffmpeg@6/lib"
+        ].compact
       end
 
       def detect_versions(codec_major)
