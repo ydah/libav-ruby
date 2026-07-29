@@ -2,10 +2,12 @@
 
 module LibAV
   class VideoReader
-    attr_reader :width, :height, :fps, :duration, :frame_count
+    FRAME_TYPES = %i[video_frame texel].freeze
 
-    def self.open(path)
-      reader = new(path)
+    attr_reader :width, :height, :fps, :duration, :frame_count, :frame_type
+
+    def self.open(path, **options)
+      reader = new(path, **options)
       return reader unless block_given?
 
       begin
@@ -15,8 +17,10 @@ module LibAV
       end
     end
 
-    def initialize(path)
+    def initialize(path, frame_type: :video_frame)
       @path = File.path(path)
+      @frame_type = normalize_frame_type(frame_type)
+      TexelSupport.load! if @frame_type == :texel
       @format_holder = FFI::MemoryPointer.new(:pointer)
       Native.check(
         Native.format.avformat_open_input(@format_holder, @path, nil, nil),
@@ -44,9 +48,10 @@ module LibAV
         return nil unless receive_next_frame
 
         frame = convert_frame
-        next if before_seek_target?(frame.pts)
+        next if before_seek_target?(@decoded_pts)
 
         @seek_target = nil
+        @last_read_pts = @decoded_pts
         return frame
       end
     end
@@ -55,7 +60,7 @@ module LibAV
       return enum_for(__method__) unless block_given?
 
       while (frame = read_frame)
-        yield frame, frame.pts
+        yield frame, @last_read_pts
       end
       self
     end
@@ -86,7 +91,11 @@ module LibAV
     end
 
     def reuse_buffer=(enabled)
-      @reuse_buffer = !!enabled
+      enabled = !!enabled
+      raise ArgumentError, "reuse_buffer is incompatible with immutable Texel::Image output" if
+        enabled && frame_type == :texel
+
+      @reuse_buffer = enabled
     end
 
     def close
@@ -239,8 +248,8 @@ module LibAV
       data = frame_data(@rgba_size)
       timestamp = Native::Layout.read_int64(@frame, :frame, :best_effort_timestamp)
       timestamp = Native::Layout.read_int64(@frame, :frame, :pts) unless valid_timestamp?(timestamp)
-      pts = valid_timestamp?(timestamp) ? timestamp * @time_base : nil
-      VideoFrame.new(width: frame_width, height: frame_height, data:, pts:)
+      @decoded_pts = valid_timestamp?(timestamp) ? timestamp * @time_base : nil
+      build_frame(width: frame_width, height: frame_height, data:, pts: @decoded_pts)
     end
 
     def prepare_conversion(frame_width, frame_height, frame_format)
@@ -270,6 +279,21 @@ module LibAV
 
       @reused_data ||= String.new(encoding: Encoding::BINARY)
       @reused_data.replace(decoded)
+    end
+
+    def build_frame(width:, height:, data:, pts:)
+      return TexelSupport.image(width:, height:, data:) if frame_type == :texel
+
+      VideoFrame.new(width:, height:, data:, pts:)
+    end
+
+    def normalize_frame_type(value)
+      value = value.to_sym
+      return value if FRAME_TYPES.include?(value)
+
+      raise ArgumentError, "frame_type must be :video_frame or :texel"
+    rescue NoMethodError
+      raise ArgumentError, "frame_type must be :video_frame or :texel"
     end
 
     def before_seek_target?(pts)

@@ -44,6 +44,27 @@ RSpec.describe LibAV::VideoWriter do
     end
   end
 
+  it "accepts RGBA u8 Texel images and rejects incompatible image layouts" do
+    require "texel"
+
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "texel.mp4")
+      writer = described_class.open(path, width: 16, height: 16, fps: 24)
+      image = Texel::Image.new(
+        width: 16, height: 16, channels: 4, dtype: :u8,
+        color_space: :srgb, data: rgba_frame(16, 16, 10, 20, 30)
+      )
+      writer << image
+
+      incompatible = Texel::Image.new(
+        width: 16, height: 16, channels: 1, dtype: :f32,
+        color_space: :linear, data: ([0.5].pack("e") * (16 * 16))
+      )
+      expect { writer << incompatible }.to raise_error(ArgumentError, /4 RGBA channels/)
+      writer.close
+    end
+  end
+
   it "encodes through the bounded asynchronous queue" do
     Dir.mktmpdir do |directory|
       path = File.join(directory, "async.mp4")

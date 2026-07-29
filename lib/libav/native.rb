@@ -145,6 +145,16 @@ module LibAV
         attach(@util, :av_frame_get_buffer, %i[pointer int], :int)
         attach(@util, :av_frame_make_writable, [:pointer], :int)
         attach(@util, :av_frame_unref, [:pointer], :void)
+        attach(@util, :av_audio_fifo_alloc, %i[int int int], :pointer)
+        attach(@util, :av_audio_fifo_free, [:pointer], :void)
+        attach(@util, :av_audio_fifo_realloc, %i[pointer int], :int)
+        attach(@util, :av_audio_fifo_size, [:pointer], :int)
+        attach(@util, :av_audio_fifo_write, %i[pointer pointer int], :int)
+        attach(@util, :av_audio_fifo_read, %i[pointer pointer int], :int)
+        attach(@util, :av_samples_alloc_array_and_samples,
+               %i[pointer pointer int int int int], :int)
+        attach(@util, :av_samples_set_silence, %i[pointer int int int int], :int)
+        attach(@util, :av_freep, [:pointer], :void)
         attach(@util, :av_channel_layout_default, %i[pointer int], :void)
         attach(@util, :av_channel_layout_copy, %i[pointer pointer], :int)
         attach(@util, :av_channel_layout_uninit, [:pointer], :void)
@@ -206,6 +216,7 @@ module LibAV
         attach(@resample, :swr_init, [:pointer], :int)
         attach(@resample, :swr_convert, %i[pointer pointer int pointer int], :int, blocking: true)
         attach(@resample, :swr_get_delay, %i[pointer int64], :int64)
+        attach(@resample, :swr_get_out_samples, %i[pointer int], :int)
         attach(@resample, :swr_free, [:pointer], :void)
       end
 

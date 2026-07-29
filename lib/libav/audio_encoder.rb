@@ -34,7 +34,6 @@ module LibAV
       configure_context(bitrate)
       open_context
       allocate_conversion
-      @pending = String.new(encoding: Encoding::BINARY)
       @sample_index = 0
     rescue StandardError
       close
@@ -45,7 +44,7 @@ module LibAV
       raise ClosedError, "audio encoder is closed" if @closed
 
       bytes = normalize_pcm(pcm)
-      @pending << bytes
+      convert_to_fifo(bytes, bytes.bytesize / input_sample_bytes)
       encode_complete_frames
       self
     end
@@ -53,7 +52,9 @@ module LibAV
     def flush
       return if @flushed || @closed
 
-      encode_pending
+      flush_resampler
+      encode_complete_frames
+      encode_fifo_tail
       send_frame(nil)
       @flushed = true
     end
@@ -61,12 +62,13 @@ module LibAV
     def close
       return if @closed
 
+      Native.util.av_audio_fifo_free(@fifo) if @fifo && !@fifo.null?
       free_swr
       Native.util.av_channel_layout_uninit(@input_layout) if @input_layout
       free_pointer(@frame, :av_frame_free, Native.util)
       free_pointer(@packet, :av_packet_free, Native.codec)
       free_pointer(@context, :avcodec_free_context, Native.codec)
-      @frame = @packet = @context = @swr = nil
+      @fifo = @frame = @packet = @context = @swr = nil
       @closed = true
     end
 
@@ -109,8 +111,8 @@ module LibAV
       raise EncodingError, "failed to allocate an audio AVFrame or AVPacket" if
         @frame.null? || @packet.null?
 
-      sample_format = Native::Layout.read_int(@context, :codec_context, :sample_fmt)
-      Native::Layout.write_int(@frame, :frame, :format, sample_format)
+      @sample_format = Native::Layout.read_int(@context, :codec_context, :sample_fmt)
+      Native::Layout.write_int(@frame, :frame, :format, @sample_format)
       Native::Layout.write_int(@frame, :frame, :sample_rate, @sample_rate)
       Native::Layout.write_int(@frame, :frame, :nb_samples, @frame_capacity)
       Native.util.av_channel_layout_default(
@@ -124,7 +126,7 @@ module LibAV
       result = Native.resample.swr_alloc_set_opts2(
         swr_holder,
         Native::Layout.field_pointer(@context, :codec_context, :ch_layout),
-        sample_format, @sample_rate,
+        @sample_format, @sample_rate,
         @input_layout, Native::AV_SAMPLE_FMT_FLT, @sample_rate,
         0, nil
       )
@@ -133,50 +135,107 @@ module LibAV
       raise EncodingError, "swr_alloc_set_opts2 returned NULL" if @swr.null?
 
       Native.check(Native.resample.swr_init(@swr), "swr_init")
-      @input_data = FFI::MemoryPointer.new(:pointer)
+      @fifo = Native.util.av_audio_fifo_alloc(
+        @sample_format, @channels, @frame_capacity
+      )
+      raise EncodingError, "av_audio_fifo_alloc returned NULL" if @fifo.null?
     end
 
     def encode_complete_frames
-      bytes_per_frame = @frame_capacity * @channels * FFI.type_size(:float)
-      while @pending.bytesize >= bytes_per_frame
-        chunk = @pending.byteslice(0, bytes_per_frame)
-        @pending = @pending.byteslice(bytes_per_frame..) || String.new(encoding: Encoding::BINARY)
-        encode_samples(chunk, @frame_capacity)
+      while Native.util.av_audio_fifo_size(@fifo) >= @frame_capacity
+        encode_fifo_samples(@frame_capacity)
       end
     end
 
-    def encode_pending
-      return if @pending.empty?
+    def encode_fifo_tail
+      samples = Native.util.av_audio_fifo_size(@fifo)
+      return if samples.zero?
 
-      samples = @pending.bytesize / (@channels * FFI.type_size(:float))
-      if @variable_frames
-        encode_samples(@pending, samples)
-      else
-        padding = (@frame_capacity - samples) * @channels * FFI.type_size(:float)
-        encode_samples(@pending + ("\0".b * padding), @frame_capacity)
-      end
-      @pending.clear
+      encode_fifo_samples(samples, pad_to: @variable_frames ? samples : @frame_capacity)
     end
 
-    def encode_samples(bytes, samples)
+    def encode_fifo_samples(samples, pad_to: samples)
       Native.check(Native.util.av_frame_make_writable(@frame), "av_frame_make_writable(audio)")
-      source = FFI::MemoryPointer.from_string(bytes)
-      @input_data.put_pointer(0, source)
-      converted = Native.resample.swr_convert(
-        @swr,
-        Native::Layout.read_pointer(@frame, :frame, :extended_data),
-        @frame_capacity,
-        @input_data,
-        samples
-      )
-      Native.check(converted, "swr_convert")
-      return if converted.zero?
+      frame_data = Native::Layout.read_pointer(@frame, :frame, :extended_data)
+      read = Native.util.av_audio_fifo_read(@fifo, frame_data, samples)
+      Native.check(read, "av_audio_fifo_read")
+      raise EncodingError, "AVAudioFifo returned #{read} samples, expected #{samples}" unless
+        read == samples
 
-      Native::Layout.write_int(@frame, :frame, :nb_samples, converted)
+      if pad_to > samples
+        Native.check(
+          Native.util.av_samples_set_silence(
+            frame_data, samples, pad_to - samples, @channels, @sample_format
+          ),
+          "av_samples_set_silence"
+        )
+      end
+
+      Native::Layout.write_int(@frame, :frame, :nb_samples, pad_to)
       Native::Layout.write_int64(@frame, :frame, :pts, @sample_index)
-      Native::Layout.write_int64(@frame, :frame, :duration, converted)
-      @sample_index += converted
+      Native::Layout.write_int64(@frame, :frame, :duration, pad_to)
+      @sample_index += pad_to
       send_frame(@frame)
+    end
+
+    def convert_to_fifo(bytes, samples)
+      source = FFI::MemoryPointer.from_string(bytes)
+      input_data = FFI::MemoryPointer.new(:pointer)
+      input_data.write_pointer(source)
+      capacity = Native.resample.swr_get_out_samples(@swr, samples)
+      Native.check(capacity, "swr_get_out_samples")
+      return if capacity.zero?
+
+      with_sample_buffer(capacity) do |output_data|
+        converted = Native.resample.swr_convert(
+          @swr, output_data, capacity, input_data, samples
+        )
+        Native.check(converted, "swr_convert")
+        write_fifo(output_data, converted)
+      end
+    end
+
+    def flush_resampler
+      loop do
+        capacity = Native.resample.swr_get_out_samples(@swr, 0)
+        Native.check(capacity, "swr_get_out_samples(flush)")
+        break if capacity.zero?
+
+        converted = with_sample_buffer(capacity) do |output_data|
+          result = Native.resample.swr_convert(@swr, output_data, capacity, nil, 0)
+          Native.check(result, "swr_convert(flush)")
+          write_fifo(output_data, result)
+          result
+        end
+        break if converted.zero?
+      end
+    end
+
+    def write_fifo(output_data, samples)
+      return if samples.zero?
+
+      required = Native.util.av_audio_fifo_size(@fifo) + samples
+      Native.check(Native.util.av_audio_fifo_realloc(@fifo, required), "av_audio_fifo_realloc")
+      written = Native.util.av_audio_fifo_write(@fifo, output_data, samples)
+      Native.check(written, "av_audio_fifo_write")
+      raise EncodingError, "AVAudioFifo wrote #{written} samples, expected #{samples}" unless
+        written == samples
+    end
+
+    def with_sample_buffer(samples)
+      holder = FFI::MemoryPointer.new(:pointer)
+      linesize = FFI::MemoryPointer.new(:int)
+      Native.check(
+        Native.util.av_samples_alloc_array_and_samples(
+          holder, linesize, @channels, samples, @sample_format, 0
+        ),
+        "av_samples_alloc_array_and_samples"
+      )
+      data = holder.read_pointer
+      yield data
+    ensure
+      Native.util.av_freep(data) if data && !data.null?
+      Native.util.av_freep(holder) if holder && !holder.read_pointer.null?
     end
 
     def send_frame(frame)
@@ -217,6 +276,10 @@ module LibAV
       bytes.dup
     rescue NoMethodError, TypeError
       raise ArgumentError, "PCM must be packed f32 data or an Array of samples"
+    end
+
+    def input_sample_bytes
+      @channels * FFI.type_size(:float)
     end
 
     def find_encoder

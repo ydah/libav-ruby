@@ -36,7 +36,9 @@ requiring the gem.
 ## Encode video
 
 Input is packed RGBA bytes, a `{width:, height:, data:}` Hash, or any object
-with `width`, `height`, and `data` methods.
+with `width`, `height`, and `data` methods. A `Texel::Image` is accepted when
+it has four channels and `dtype: :u8`, which is the format returned by
+Stagecraft's offscreen renderer.
 
 ```ruby
 require "libav"
@@ -111,9 +113,20 @@ LibAV::VideoReader.open("input.mp4") do |reader|
 end
 ```
 
+Pass `frame_type: :texel` to return `Texel::Image` objects instead. Texel is an
+optional dependency and must be installed separately by applications using
+this mode. Timestamps remain the second value yielded by `each_frame`.
+
+```ruby
+LibAV::VideoReader.open("input.mp4", frame_type: :texel) do |reader|
+  reader.each_frame { |image, pts| texture.update(image) }
+end
+```
+
 Set `reader.reuse_buffer = true` to keep replacing the same decoded String.
 Previously returned frames then observe later decoded data, so this mode is
 intended for immediate uploads or other zero-retention processing.
+Buffer reuse is unavailable with immutable Texel output.
 
 `fps`, `duration`, and `frame_count` are container metadata or estimates and
 can be `nil` when the input does not provide enough timing information.
@@ -156,6 +169,10 @@ LibAV::AudioReader.open("tone.wav") do |reader|
   end
 end
 ```
+
+Audio input is converted with libswresample and accumulated in FFmpeg's
+`AVAudioFifo`, then submitted in the encoder's native frame size. Calls may
+therefore use any chunk size that contains complete interleaved samples.
 
 `AudioReader#read_samples` returns only the packed String.
 `AudioReader#each_chunk` yields the String and PTS instead of an `AudioFrame`.

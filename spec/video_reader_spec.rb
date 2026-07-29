@@ -77,4 +77,31 @@ RSpec.describe LibAV::VideoReader do
       reader.close
     end
   end
+
+  it "can return immutable Texel images for texture upload" do
+    require "texel"
+
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "texel.mp4")
+      create_video(path)
+
+      described_class.open(path, frame_type: :texel) do |reader|
+        frame, pts = reader.each_frame.first
+        expect(frame).to be_a(Texel::Image)
+        expect(frame).to have_attributes(
+          width: READER_WIDTH, height: READER_HEIGHT,
+          channels: 4, dtype: :u8, color_space: :srgb
+        )
+        expect(frame.data).to be_frozen
+        expect(pts).to eq(0)
+        expect { reader.reuse_buffer = true }.to raise_error(ArgumentError, /immutable/)
+      end
+    end
+  end
+
+  it "validates the requested frame type before opening input" do
+    expect do
+      described_class.new("does-not-matter.mp4", frame_type: :unknown)
+    end.to raise_error(ArgumentError, /frame_type/)
+  end
 end

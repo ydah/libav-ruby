@@ -109,6 +109,7 @@ module LibAV
       frame_height ||= height
       raise ArgumentError, "frame dimensions must be #{width}x#{height}" unless
         frame_width == width && frame_height == height
+      validate_pixel_metadata(frame)
 
       data = data.to_str.b
       expected = width * height * 4
@@ -134,6 +135,15 @@ module LibAV
         frame.respond_to?(:width) && frame.respond_to?(:height) && frame.respond_to?(:data)
 
       [nil, nil, nil]
+    end
+
+    def validate_pixel_metadata(frame)
+      return unless frame.respond_to?(:channels) || frame.respond_to?(:dtype)
+
+      channels = frame.channels if frame.respond_to?(:channels)
+      dtype = frame.dtype if frame.respond_to?(:dtype)
+      raise ArgumentError, "image frames must have 4 RGBA channels" unless channels.nil? || channels == 4
+      raise ArgumentError, "image frames must use :u8 components" unless dtype.nil? || dtype.to_sym == :u8
     end
 
     def encode(rgba)
