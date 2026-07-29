@@ -38,9 +38,19 @@ module LibAV
 
     def read_frame
       raise ClosedError, "audio reader is closed" if closed?
-      return unless receive_next_frame
 
-      convert_frame
+      loop do
+        return unless receive_next_frame
+
+        frame = convert_frame
+        next if before_seek_target?(frame)
+
+        frame = trim_to_seek_target(frame)
+        next if frame.samples.zero?
+
+        @seek_target = nil
+        return frame
+      end
     end
 
     def read_samples
@@ -79,7 +89,10 @@ module LibAV
       Native.codec.avcodec_flush_buffers(@codec_context)
       Native.util.av_frame_unref(@frame)
       Native.codec.av_packet_unref(@packet)
+      free_swr
+      @conversion_signature = nil
       reset_decode_state
+      @seek_target = seconds
       self
     end
 
@@ -260,6 +273,26 @@ module LibAV
 
       Native.check(Native.resample.swr_init(@swr), "swr_init(audio decode)")
       @conversion_signature = signature
+    end
+
+    def before_seek_target?(frame)
+      return false unless @seek_target && frame.pts
+
+      frame.pts + frame.duration <= @seek_target
+    end
+
+    def trim_to_seek_target(frame)
+      return frame unless @seek_target && frame.pts && frame.pts < @seek_target
+
+      skipped_samples = ((@seek_target - frame.pts) * sample_rate).ceil
+      skipped_samples = [skipped_samples, frame.samples].min
+      remaining_samples = frame.samples - skipped_samples
+      byte_offset = skipped_samples * channels * FFI.type_size(:float)
+      AudioFrame.new(
+        sample_rate:, channels:, samples: remaining_samples,
+        data: frame.data.byteslice(byte_offset..),
+        pts: frame.pts + Rational(skipped_samples, sample_rate)
+      )
     end
 
     def reset_decode_state

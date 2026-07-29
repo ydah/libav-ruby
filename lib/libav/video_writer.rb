@@ -24,9 +24,10 @@ module LibAV
     end
 
     def initialize(path, width:, height:, fps:, async: false, audio: nil, **options)
+      @path = File.path(path)
       @width = Integer(width)
       @height = Integer(height)
-      @output = OutputContext.new(path)
+      @output = OutputContext.new(@path)
       @encoder = VideoEncoder.new(
         @output, width: @width, height: @height, fps:, **options
       )
@@ -200,7 +201,11 @@ module LibAV
     end
 
     def audio_options(audio)
-      return audio.transform_keys(&:to_sym) if audio.respond_to?(:transform_keys)
+      if audio.respond_to?(:transform_keys)
+        options = audio.transform_keys(&:to_sym)
+        options[:codec] ||= :opus if File.extname(@path).downcase == ".webm"
+        return options
+      end
 
       raise ArgumentError, "audio must be a Hash of encoder options"
     end

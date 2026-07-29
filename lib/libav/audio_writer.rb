@@ -5,6 +5,13 @@ require_relative "audio_encoder"
 
 module LibAV
   class AudioWriter
+    DEFAULT_CODECS = {
+      ".wav" => :pcm_f32le,
+      ".webm" => :opus,
+      ".opus" => :opus,
+      ".ogg" => :opus
+    }.freeze
+
     attr_reader :sample_rate, :channels
 
     def self.open(path, **options)
@@ -20,7 +27,7 @@ module LibAV
 
     def initialize(path, codec: nil, **options)
       @output = OutputContext.new(path)
-      codec ||= File.extname(File.path(path)).downcase == ".wav" ? :pcm_f32le : :aac
+      codec ||= DEFAULT_CODECS.fetch(File.extname(File.path(path)).downcase, :aac)
       @encoder = AudioEncoder.new(@output, codec:, **options)
       @sample_rate = @encoder.sample_rate
       @channels = @encoder.channels

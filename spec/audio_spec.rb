@@ -107,20 +107,70 @@ RSpec.describe "audio encoding and decoding" do
     end
   end
 
+  it "seeks backward and trims decoded audio to the requested sample" do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "seek.wav")
+      source = sine_wave(4_800)
+      LibAV::AudioWriter.open(
+        path, sample_rate: SAMPLE_RATE, channels: CHANNELS
+      ) { |writer| writer << source }
+
+      frame = LibAV::AudioReader.open(path) do |reader|
+        reader.seek(0.055).read_frame
+      end
+      expected_sample = (0.055 * SAMPLE_RATE).ceil
+      first_left = frame.data.unpack1("e")
+
+      expect(frame.pts).to be >= 0.055
+      expect(frame.pts).to be < 0.055 + Rational(1, SAMPLE_RATE)
+      expect(first_left).to be_within(1e-6).of(source.fetch(expected_sample * CHANNELS))
+    end
+  end
+
   it "round-trips Opus in WebM when libopus is available" do
-    opus = LibAV::Native.codec.avcodec_find_encoder_by_name("libopus")
-    skip "libopus encoder is unavailable" if opus.null?
+    opus = %w[libopus opus].any? do |name|
+      !LibAV::Native.codec.avcodec_find_encoder_by_name(name).null?
+    end
+    skip "Opus encoder is unavailable" unless opus
 
     Dir.mktmpdir do |directory|
       path = File.join(directory, "tone.webm")
       LibAV::AudioWriter.open(
-        path, codec: :opus, sample_rate: SAMPLE_RATE, channels: CHANNELS
+        path, sample_rate: SAMPLE_RATE, channels: CHANNELS
       ) { |writer| writer << sine_wave(9_600) }
 
+      expect(streams(path).fetch(0)).to include("codec_name" => "opus")
       decoded_samples = LibAV::AudioReader.open(path) do |reader|
         reader.each_frame.sum { |frame, _pts| frame.samples }
       end
       expect(decoded_samples).to eq(9_600)
+    end
+  end
+
+  it "defaults a WebM video audio track to Opus" do
+    opus = %w[libopus opus].any? do |name|
+      !LibAV::Native.codec.avcodec_find_encoder_by_name(name).null?
+    end
+    vp9 = %w[libvpx-vp9 vp9].any? do |name|
+      !LibAV::Native.codec.avcodec_find_encoder_by_name(name).null?
+    end
+    skip "Opus encoder is unavailable" unless opus
+    skip "VP9 encoder is unavailable" unless vp9
+
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "default-opus.webm")
+      video_frame = [30, 60, 120, 255].pack("C4") * (32 * 24)
+      LibAV::VideoWriter.open(
+        path, width: 32, height: 24, fps: 20, codec: :vp9,
+        deadline: "realtime", cpu_used: 8,
+        audio: {sample_rate: SAMPLE_RATE, channels: CHANNELS}
+      ) do |writer|
+        writer << video_frame
+        writer.push_audio(sine_wave(2_400))
+      end
+
+      codecs = streams(path).to_h { |stream| [stream.fetch("codec_type"), stream.fetch("codec_name")] }
+      expect(codecs).to include("video" => "vp9", "audio" => "opus")
     end
   end
 

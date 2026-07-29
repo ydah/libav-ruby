@@ -157,8 +157,10 @@ LibAV::VideoWriter.open(
 end
 ```
 
-Audio-only files use `AudioWriter`. WAV defaults to f32 PCM; other containers
-default to AAC.
+Audio-only files use `AudioWriter`. WAV defaults to f32 PCM, WebM/Ogg/Opus
+containers default to Opus, and other containers default to AAC. A WebM
+`VideoWriter` audio track also defaults to Opus when `audio[:codec]` is
+omitted.
 
 ```ruby
 LibAV::AudioWriter.open(
@@ -166,6 +168,7 @@ LibAV::AudioWriter.open(
 ) { |writer| writer << pcm }
 
 LibAV::AudioReader.open("tone.wav") do |reader|
+  reader.seek(1.5)
   reader.each_frame do |frame, pts_seconds|
     consume(frame.data, frame.samples)
   end
@@ -175,6 +178,10 @@ end
 Audio input is converted with libswresample and accumulated in FFmpeg's
 `AVAudioFifo`, then submitted in the encoder's native frame size. Calls may
 therefore use any chunk size that contains complete interleaved samples.
+
+`AudioReader#seek` performs a backward native seek, discards decoded audio
+before the requested time, and trims the first overlapping frame to a sample
+boundary.
 
 ## Renderer integration
 
