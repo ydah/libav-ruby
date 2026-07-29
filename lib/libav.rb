@@ -1,8 +1,17 @@
 # frozen_string_literal: true
 
 require_relative "libav/version"
+require_relative "libav/errors"
+require_relative "libav/native"
 
-module Libav
-  class Error < StandardError; end
-  # Your code goes here...
+module LibAV
+  class << self
+    attr_accessor :logger
+
+    def native_versions
+      Native.versions.dup
+    end
+  end
 end
+
+LibAV::Native.load!
