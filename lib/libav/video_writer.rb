@@ -3,6 +3,7 @@
 require "thread"
 require_relative "output_context"
 require_relative "video_encoder"
+require_relative "audio_encoder"
 
 module LibAV
   class VideoWriter
@@ -23,14 +24,13 @@ module LibAV
     end
 
     def initialize(path, width:, height:, fps:, async: false, audio: nil, **options)
-      raise ArgumentError, "audio tracks are not implemented yet" if audio
-
       @width = Integer(width)
       @height = Integer(height)
       @output = OutputContext.new(path)
       @encoder = VideoEncoder.new(
         @output, width: @width, height: @height, fps:, **options
       )
+      @audio_encoder = AudioEncoder.new(@output, **audio_options(audio)) if audio
       @output.open!
       @mutex = Mutex.new
       self.async = async
@@ -66,6 +66,14 @@ module LibAV
       enabled
     end
 
+    def push_audio(pcm_f32_interleaved)
+      raise_if_unavailable!
+      raise Error, "this writer has no audio track" unless @audio_encoder
+
+      @mutex.synchronize { @audio_encoder.push(pcm_f32_interleaved) }
+      self
+    end
+
     def close
       return if @closed
 
@@ -73,7 +81,10 @@ module LibAV
       begin
         stop_worker if async
         raise_worker_error!
-        @mutex.synchronize { @encoder.flush }
+        @mutex.synchronize do
+          @encoder.flush
+          @audio_encoder&.flush
+        end
       rescue StandardError => caught
         error = caught
       ensure
@@ -172,8 +183,15 @@ module LibAV
         error = caught
       ensure
         @encoder&.close
+        @audio_encoder&.close
       end
       error
+    end
+
+    def audio_options(audio)
+      return audio.transform_keys(&:to_sym) if audio.respond_to?(:transform_keys)
+
+      raise ArgumentError, "audio must be a Hash of encoder options"
     end
   end
 end

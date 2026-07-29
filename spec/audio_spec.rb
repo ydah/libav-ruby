@@ -1,0 +1,90 @@
+# frozen_string_literal: true
+
+require "json"
+require "open3"
+require "tmpdir"
+
+RSpec.describe "audio encoding and decoding" do
+  SAMPLE_RATE = 48_000
+  CHANNELS = 2
+
+  def sine_wave(samples, frequency: 440.0)
+    Array.new(samples * CHANNELS) do |index|
+      Math.sin(2 * Math::PI * frequency * (index / CHANNELS) / SAMPLE_RATE) * 0.2
+    end
+  end
+
+  def streams(path)
+    output, error, status = Open3.capture3(
+      "ffprobe", "-v", "error", "-show_streams", "-of", "json", path
+    )
+    raise error unless status.success?
+
+    JSON.parse(output).fetch("streams")
+  end
+
+  it "round-trips f32 PCM through AudioWriter and AudioReader" do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "tone.wav")
+      source = sine_wave(4_800)
+
+      LibAV::AudioWriter.open(path, sample_rate: SAMPLE_RATE, channels: CHANNELS) do |writer|
+        writer << source.first(1_554)
+        writer << source.drop(1_554)
+      end
+
+      frames = LibAV::AudioReader.open(path) do |reader|
+        expect(reader.sample_rate).to eq(SAMPLE_RATE)
+        expect(reader.channels).to eq(CHANNELS)
+        expect(reader.duration).to eq(Rational(1, 10))
+        reader.each_frame.to_a
+      end
+      decoded = frames.flat_map { |frame, _pts| frame.data.unpack("e*") }
+      expect(decoded.length).to eq(source.length)
+      [0, 1, 1_000, decoded.length - 1].each do |index|
+        expect(decoded[index]).to be_within(1e-6).of(source[index])
+      end
+    end
+  end
+
+  it "muxes AAC alongside video" do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "with-audio.mp4")
+      pcm = sine_wave(9_600).pack("e*")
+      video_frame = [30, 60, 120, 255].pack("C4") * (32 * 24)
+
+      LibAV::VideoWriter.open(
+        path, width: 32, height: 24, fps: 20, preset: "ultrafast", async: true,
+        audio: {codec: :aac, sample_rate: SAMPLE_RATE, channels: CHANNELS}
+      ) do |writer|
+        writer.push_audio(pcm.byteslice(0, 12_000))
+        4.times { writer << video_frame }
+        writer.push_audio(pcm.byteslice(12_000..))
+      end
+
+      types = streams(path).to_h { |stream| [stream.fetch("codec_type"), stream] }
+      expect(types.fetch("video")).to include("width" => 32, "height" => 24)
+      expect(types.fetch("audio")).to include(
+        "codec_name" => "aac", "sample_rate" => SAMPLE_RATE.to_s, "channels" => CHANNELS
+      )
+
+      LibAV::AudioReader.open(path) do |reader|
+        frame = reader.read_frame
+        expect(frame).to be_a(LibAV::AudioFrame)
+        expect(frame.channels).to eq(CHANNELS)
+        expect(frame.data.bytesize).to be_positive
+      end
+    end
+  end
+
+  it "rejects partial interleaved samples" do
+    Dir.mktmpdir do |directory|
+      writer = LibAV::AudioWriter.open(
+        File.join(directory, "invalid.wav"),
+        sample_rate: SAMPLE_RATE, channels: CHANNELS
+      )
+      expect { writer << "\0".b * 5 }.to raise_error(ArgumentError, /complete 2-channel/)
+      writer.close
+    end
+  end
+end

@@ -28,6 +28,10 @@ module LibAV
     AVMEDIA_TYPE_AUDIO = 1
     SWS_BICUBIC = 4
     AV_SAMPLE_FMT_FLT = 3
+    LOG_LEVELS = {
+      quiet: -8, panic: 0, fatal: 8, error: 16,
+      warn: 24, info: 32, verbose: 40, debug: 48, trace: 56
+    }.freeze
 
     COMPONENT_NAMES = {
       avcodec: "avcodec",
@@ -92,6 +96,24 @@ module LibAV
         end
       end
 
+      def log_level=(level)
+        numeric = level.is_a?(Integer) ? level : LOG_LEVELS.fetch(level.to_sym) do
+          raise ArgumentError, "unknown FFmpeg log level: #{level.inspect}"
+        end
+        @util.av_log_set_level(numeric)
+      end
+
+      def install_log_callback!
+        return if @log_callback
+
+        @log_callback = proc do |context, level, format, arguments|
+          forward_log(context, level, format, arguments)
+        rescue StandardError
+          nil
+        end
+        @util.av_log_set_callback(@log_callback)
+      end
+
       private
 
       def bind_functions
@@ -125,6 +147,11 @@ module LibAV
         attach(@util, :av_channel_layout_default, %i[pointer int], :void)
         attach(@util, :av_channel_layout_copy, %i[pointer pointer], :int)
         attach(@util, :av_channel_layout_uninit, [:pointer], :void)
+        attach(@util, :av_log_set_level, [:int], :void)
+        attach(@util, :av_log_format_line2,
+               %i[pointer int string pointer pointer int pointer], :int)
+        @util.callback(:libav_log_callback, %i[pointer int string pointer], :void)
+        attach(@util, :av_log_set_callback, [:libav_log_callback], :void)
       end
 
       def bind_codec_functions
@@ -231,6 +258,31 @@ module LibAV
           "Unsupported libavcodec major #{codec_major}; libav-ruby supports FFmpeg 6/7 " \
           "(libavcodec 60/61)"
         )
+      end
+
+      def forward_log(context, level, format, arguments)
+        logger = LibAV.logger
+        return unless logger
+
+        buffer = FFI::MemoryPointer.new(:char, 2_048)
+        prefix = FFI::MemoryPointer.new(:int)
+        prefix.write_int(1)
+        @util.av_log_format_line2(
+          context, level, format, arguments, buffer, buffer.size, prefix
+        )
+        message = buffer.read_string.strip
+        return if message.empty?
+
+        logger.public_send(ruby_log_level(level), message)
+      end
+
+      def ruby_log_level(level)
+        return :fatal if level <= LOG_LEVELS[:fatal]
+        return :error if level <= LOG_LEVELS[:error]
+        return :warn if level <= LOG_LEVELS[:warn]
+        return :info if level <= LOG_LEVELS[:info]
+
+        :debug
       end
     end
   end
