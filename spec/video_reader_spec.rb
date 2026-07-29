@@ -5,11 +5,11 @@ require "tmpdir"
 RSpec.describe LibAV::VideoReader do
   READER_WIDTH = 64
   READER_HEIGHT = 48
-  READER_FRAME_RATE = 10
-  READER_FRAME_COUNT = 12
+  READER_FRAME_RATE = 30
+  READER_FRAME_COUNT = 60
 
   def rgba_frame(index)
-    [index * 18, 30, 180, 255].pack("C4") * (READER_WIDTH * READER_HEIGHT)
+    [index * 4, 30, 180, 255].pack("C4") * (READER_WIDTH * READER_HEIGHT)
   end
 
   def create_video(path)
@@ -41,7 +41,7 @@ RSpec.describe LibAV::VideoReader do
         expect(frames.length).to eq(READER_FRAME_COUNT)
         frames.each_with_index do |(frame, pts), index|
           red, green, blue, alpha = center_pixel(frame)
-          expect(red).to be_within(5).of(index * 18)
+          expect(red).to be_within(5).of(index * 4)
           expect(green).to be_within(5).of(30)
           expect(blue).to be_within(5).of(180)
           expect(alpha).to eq(255)
@@ -59,7 +59,7 @@ RSpec.describe LibAV::VideoReader do
 
       frame = reader.seek(0.65).read_frame
       expect(frame.pts).to be >= 0.65
-      expect(frame.pts).to be < 0.8
+      expect(frame.pts).to be < 0.75
       reader.close
     end
   end

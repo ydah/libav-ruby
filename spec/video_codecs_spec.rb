@@ -29,6 +29,11 @@ RSpec.describe "additional video codecs" do
       paths = Dir[File.join(directory, "*.png")].sort
       expect(paths.length).to eq(2)
       expect(paths.map { |path| File.binread(path, 8) }).to all(eq("\x89PNG\r\n\x1A\n".b))
+      expect(
+        paths.map do |path|
+          LibAV::VideoReader.open(path) { |reader| reader.read_frame.data }
+        end
+      ).to eq([frame(10), frame(200)])
     end
   end
 

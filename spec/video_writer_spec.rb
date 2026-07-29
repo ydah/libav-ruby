@@ -93,4 +93,36 @@ RSpec.describe LibAV::VideoWriter do
       expect(writer).to be_closed
     end
   end
+
+  it "closes an output containing zero frames" do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "empty.mp4")
+      writer = described_class.open(path, width: 16, height: 16, fps: 24)
+
+      expect { writer.close }.not_to raise_error
+      expect { writer.close }.not_to raise_error
+      expect(File.size(path)).to be_positive
+      expect(probe(path)).to be_empty
+    end
+  end
+
+  it "rejects excessive dimensions before native frame allocation" do
+    Dir.mktmpdir do |directory|
+      expect do
+        described_class.open(
+          File.join(directory, "too-wide.mp4"),
+          width: LibAV::VideoEncoder::MAX_DIMENSION + 1, height: 16, fps: 24
+        )
+      end.to raise_error(ArgumentError, /width/)
+
+      expect do
+        described_class.open(
+          File.join(directory, "too-many-pixels.mp4"),
+          width: LibAV::VideoEncoder::MAX_DIMENSION,
+          height: LibAV::VideoEncoder::MAX_DIMENSION,
+          fps: 24
+        )
+      end.to raise_error(ArgumentError, /pixel limit/)
+    end
+  end
 end

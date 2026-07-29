@@ -9,4 +9,5 @@ gem "irb"
 gem "rake", "~> 13.0"
 
 gem "rspec", "~> 3.0"
+gem "fftw3-ruby", "~> 0.1", require: false
 gem "texel", "~> 0.1", require: false

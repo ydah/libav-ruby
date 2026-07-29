@@ -16,6 +16,7 @@ module LibAV
       prores: :yuv422p10le
     }.freeze
     MAX_DIMENSION = 32_768
+    MAX_PIXELS = 134_217_728
 
     attr_reader :stream, :time_base
 
@@ -24,6 +25,7 @@ module LibAV
       @output = output
       @width = dimension(width, :width)
       @height = dimension(height, :height)
+      validate_pixel_count!
       @fps = positive_rational(fps, :fps)
       @codec_name = codec.to_sym
       @time_base = Rational(@fps.denominator, @fps.numerator)
@@ -208,6 +210,12 @@ module LibAV
       return if @width.even? && @height.even?
 
       raise ArgumentError, "yuv420p requires even width and height"
+    end
+
+    def validate_pixel_count!
+      return if @width * @height <= MAX_PIXELS
+
+      raise ArgumentError, "frame dimensions exceed the #{MAX_PIXELS}-pixel limit"
     end
 
     def default_gop

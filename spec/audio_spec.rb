@@ -3,6 +3,7 @@
 require "json"
 require "open3"
 require "tmpdir"
+require "fftw3"
 
 RSpec.describe "audio encoding and decoding" do
   SAMPLE_RATE = 48_000
@@ -21,6 +22,23 @@ RSpec.describe "audio encoding and decoding" do
     raise error unless status.success?
 
     JSON.parse(output).fetch("streams")
+  end
+
+  def fft_peak(samples, sample_rate:, size: 4_096)
+    input = FFTW3::AlignedMemory.new(size, type: :real)
+    output = FFTW3::AlignedMemory.new((size / 2) + 1, type: :complex)
+    windowed = samples.first(size).each_with_index.map do |sample, index|
+      sample * 0.5 * (1.0 - Math.cos(2.0 * Math::PI * index / (size - 1)))
+    end
+    input.write(windowed)
+    plan = FFTW3::Plan.dft_r2c_1d(size, input, output, flags: [:estimate])
+    plan.execute
+    peak_bin = output.read.each_with_index.drop(1).max_by { |value, _index| value.abs }.last
+    peak_bin * sample_rate.to_f / size
+  ensure
+    plan&.destroy!
+    input&.free!
+    output&.free!
   end
 
   it "round-trips f32 PCM through AudioWriter and AudioReader" do
@@ -69,10 +87,11 @@ RSpec.describe "audio encoding and decoding" do
       )
 
       LibAV::AudioReader.open(path) do |reader|
-        frame = reader.read_frame
-        expect(frame).to be_a(LibAV::AudioFrame)
-        expect(frame.channels).to eq(CHANNELS)
-        expect(frame.data.bytesize).to be_positive
+        decoded = reader.each_frame.flat_map { |frame, _pts| frame.data.unpack("e*") }
+        expect(decoded.length).to be >= 4_096 * CHANNELS
+        left_channel = decoded.each_slice(CHANNELS).map(&:first)
+        expect(fft_peak(left_channel, sample_rate: reader.sample_rate))
+          .to be_within(15.0).of(440.0)
       end
     end
   end
