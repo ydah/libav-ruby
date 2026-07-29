@@ -3,6 +3,7 @@
 require "fileutils"
 require "open3"
 require "optparse"
+require "rbconfig"
 require "tmpdir"
 
 TYPE_NAMES = {
@@ -26,6 +27,9 @@ OptionParser.new do |parser|
   parser.on("--output FILE", "Ruby layout file to write") do |value|
     options[:output] = File.expand_path(value)
   end
+  parser.on("--verify", "verify that the existing layout matches the native headers") do
+    options[:verify] = true
+  end
 end.parse!
 
 major = options.fetch(:major) { abort "missing --codec-major" }
@@ -36,7 +40,7 @@ output = options.fetch(
   File.expand_path("../lib/libav/native/v#{major}/layout.rb", __dir__)
 )
 probe = File.expand_path("abi_probe.c", __dir__)
-compiler = ENV.fetch("CC", "cc")
+compiler = ENV.fetch("CC", RbConfig::CONFIG.fetch("CC", "cc"))
 
 raw = Dir.mktmpdir("libav-abi") do |directory|
   binary = File.join(directory, "abi_probe")
@@ -50,15 +54,21 @@ raw = Dir.mktmpdir("libav-abi") do |directory|
   stdout
 end
 
+metadata = {}
 values = Hash.new { |hash, key| hash[key] = {} }
 raw.each_line do |line|
   name, offset = line.strip.split("=", 2)
-  next if name == "pointer_size"
+  unless name.include?(".")
+    metadata[name] = Integer(offset)
+    next
+  end
 
   native_type, field = name.split(".", 2)
   type = TYPE_NAMES.fetch(native_type)
   values[type][field.to_sym] = Integer(offset)
 end
+abort "ABI probe requires 64-bit pointers" unless metadata.fetch("pointer_size") == 8
+abort "unexpected AVChannelLayout size" unless metadata.fetch("channel_layout_size") == 24
 
 body = values.map do |type, fields|
   entries = fields.map { |field, offset| "#{field}: #{offset}" }.join(", ")
@@ -79,6 +89,15 @@ source = <<~RUBY
   end
 RUBY
 
-FileUtils.mkdir_p(File.dirname(output))
-File.write(output, source)
-puts output
+if options[:verify]
+  load output
+  generated = LibAV::Native::Layout.const_get(:"V#{major}")
+  expected = values.transform_values(&:to_h).to_h
+  abort "ABI layout mismatch: regenerate #{output}" unless generated == expected
+
+  puts "ABI layout verified: #{output}"
+else
+  FileUtils.mkdir_p(File.dirname(output))
+  File.write(output, source)
+  puts output
+end

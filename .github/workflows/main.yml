@@ -38,6 +38,12 @@ jobs:
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
+      - name: Verify FFmpeg 6 ABI layout
+        run: |
+          ruby native/generate_layout.rb \
+            --codec-major 60 \
+            --include /usr/include/x86_64-linux-gnu \
+            --verify
       - name: Run the default task
         run: bundle exec rake
 
@@ -58,6 +64,12 @@ jobs:
         with:
           ruby-version: '4.0'
           bundler-cache: true
+      - name: Verify FFmpeg 7 ABI layout
+        run: |
+          ruby native/generate_layout.rb \
+            --codec-major 61 \
+            --include "$(brew --prefix ffmpeg@7)/include" \
+            --verify
       - name: Run the default task
         run: bundle exec rake
 
@@ -82,6 +94,8 @@ jobs:
           }
           Expand-Archive $ffmpegArchive -DestinationPath $ffmpegRoot
           $ffmpegBin = (Get-ChildItem $ffmpegRoot -Filter "avcodec-61.dll" -Recurse).DirectoryName
+          $ffmpegInclude = (Get-ChildItem $ffmpegRoot -Directory -Filter "include" -Recurse |
+            Select-Object -First 1).FullName
 
           $fftwArchive = Join-Path $env:RUNNER_TEMP "fftw.zip"
           $fftwRoot = Join-Path $env:RUNNER_TEMP "fftw"
@@ -90,11 +104,19 @@ jobs:
           Copy-Item (Join-Path $fftwRoot "libfftw3-3.dll") (Join-Path $ffmpegBin "fftw3.dll")
 
           "LIBAV_LIBRARY_PATH=$ffmpegBin" >> $env:GITHUB_ENV
+          "LIBAV_INCLUDE_PATH=$ffmpegInclude" >> $env:GITHUB_ENV
           $ffmpegBin >> $env:GITHUB_PATH
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
           ruby-version: '4.0'
           bundler-cache: true
+      - name: Verify FFmpeg 7 ABI layout
+        shell: pwsh
+        run: |
+          ruby native/generate_layout.rb `
+            --codec-major 61 `
+            --include "$env:LIBAV_INCLUDE_PATH" `
+            --verify
       - name: Run the default task
         run: bundle exec rake

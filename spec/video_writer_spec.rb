@@ -125,4 +125,19 @@ RSpec.describe LibAV::VideoWriter do
       end.to raise_error(ArgumentError, /pixel limit/)
     end
   end
+
+  it "falls back to the codec ID when named encoders are unavailable" do
+    allow(LibAV::Native.codec).to receive(:avcodec_find_encoder_by_name)
+      .and_return(FFI::Pointer::NULL)
+
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "fallback.mp4")
+      described_class.open(path, width: 16, height: 16, fps: 24) do |writer|
+        writer << rgba_frame(16, 16, 30, 60, 90)
+      end
+
+      stream = probe(path).find { |candidate| candidate.fetch("codec_type") == "video" }
+      expect(stream.fetch("nb_frames").to_i).to eq(1)
+    end
+  end
 end

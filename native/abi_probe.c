@@ -4,6 +4,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavcodec/packet.h>
 #include <libavformat/avformat.h>
+#include <libavutil/channel_layout.h>
 #include <libavutil/frame.h>
 
 #define FIELD(type, field) \
@@ -12,6 +13,7 @@
 int main(void)
 {
     printf("pointer_size=%zu\n", sizeof(void *));
+    printf("channel_layout_size=%zu\n", sizeof(AVChannelLayout));
 
     FIELD(AVOutputFormat, flags);
 

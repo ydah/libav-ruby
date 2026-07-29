@@ -7,12 +7,16 @@ module LibAV
       opus: %w[libopus opus],
       pcm_f32le: %w[pcm_f32le]
     }.freeze
+    CODEC_IDS = {
+      pcm_f32le: 65_557,
+      aac: 86_018,
+      opus: 86_076
+    }.freeze
     SAMPLE_FORMATS = {
       aac: "fltp",
       opus: "flt",
       pcm_f32le: "flt"
     }.freeze
-    CHANNEL_LAYOUT_SIZE = 24
     DEFAULT_FRAME_SIZE = 1_024
 
     attr_reader :stream, :time_base, :sample_rate, :channels
@@ -120,7 +124,7 @@ module LibAV
       )
       Native.check(Native.util.av_frame_get_buffer(@frame, 0), "av_frame_get_buffer(audio)")
 
-      @input_layout = FFI::MemoryPointer.new(:char, CHANNEL_LAYOUT_SIZE, true)
+      @input_layout = FFI::MemoryPointer.new(:char, Native::AV_CHANNEL_LAYOUT_SIZE, true)
       Native.util.av_channel_layout_default(@input_layout, @channels)
       swr_holder = FFI::MemoryPointer.new(:pointer)
       result = Native.resample.swr_alloc_set_opts2(
@@ -290,6 +294,9 @@ module LibAV
         encoder = Native.codec.avcodec_find_encoder_by_name(name)
         return encoder unless encoder.null?
       end
+      encoder = Native.codec.avcodec_find_encoder(CODEC_IDS.fetch(@codec_name))
+      return encoder unless encoder.null?
+
       raise EncodingError, "FFmpeg does not provide a #{names.join(" or ")} encoder"
     end
 

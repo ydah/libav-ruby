@@ -123,4 +123,19 @@ RSpec.describe "audio encoding and decoding" do
       expect(decoded_samples).to eq(9_600)
     end
   end
+
+  it "falls back to the audio codec ID when name lookup is unavailable" do
+    allow(LibAV::Native.codec).to receive(:avcodec_find_encoder_by_name)
+      .and_return(FFI::Pointer::NULL)
+
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "fallback.wav")
+      LibAV::AudioWriter.open(path, sample_rate: SAMPLE_RATE, channels: CHANNELS) do |writer|
+        writer << sine_wave(1_024)
+      end
+
+      expect(LibAV::AudioReader.open(path) { |reader| reader.each_frame.sum { |frame, _| frame.samples } })
+        .to eq(1_024)
+    end
+  end
 end

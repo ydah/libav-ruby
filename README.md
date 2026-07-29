@@ -64,8 +64,10 @@ end
 Supported video codec names are `:h264`, `:hevc`, `:vp9`, `:prores`, and
 `:png`. The matching encoder must be present in the system FFmpeg build.
 H.264/HEVC use `yuv420p` by default, ProRes uses `yuv422p10le`, and PNG uses
-`rgba`. Extra keyword options are forwarded to the codec's FFmpeg option set;
-underscores in Ruby keyword names become hyphens.
+`rgba`. For ProRes, `pixel_format: :rgba` selects alpha-preserving
+`yuva444p10le`, while `:yuv444p` selects `yuv444p10le`. Extra keyword options
+are forwarded to the codec's FFmpeg option set; underscores in Ruby keyword
+names become hyphens.
 
 For a PNG sequence, use a numbered output pattern:
 
@@ -235,6 +237,10 @@ ruby native/generate_layout.rb \
   --codec-major 61 \
   --include /path/to/ffmpeg/include
 ```
+
+Use `--verify` instead of rewriting the file to compare the checked-in layout
+against the selected headers. CI performs this check on FFmpeg 6 and FFmpeg 7
+across Linux, macOS, and Windows.
 
 ## License
 

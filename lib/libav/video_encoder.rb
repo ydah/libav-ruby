@@ -9,11 +9,24 @@ module LibAV
       prores: %w[prores_ks prores_aw prores],
       png: %w[png]
     }.freeze
+    CODEC_IDS = {
+      h264: 27,
+      png: 61,
+      prores: 147,
+      vp9: 167,
+      hevc: 173
+    }.freeze
     CRF_CODECS = %i[h264 hevc vp9].freeze
     PRESET_CODECS = %i[h264 hevc].freeze
     DEFAULT_PIXEL_FORMATS = {
       png: :rgba,
       prores: :yuv422p10le
+    }.freeze
+    PIXEL_FORMAT_ALIASES = {
+      prores: {
+        "rgba" => "yuva444p10le",
+        "yuv444p" => "yuv444p10le"
+      }
     }.freeze
     MAX_DIMENSION = 32_768
     MAX_PIXELS = 134_217_728
@@ -29,10 +42,10 @@ module LibAV
       @fps = positive_rational(fps, :fps)
       @codec_name = codec.to_sym
       @time_base = Rational(@fps.denominator, @fps.numerator)
-      @pixel_format = (pixel_format || DEFAULT_PIXEL_FORMATS.fetch(@codec_name, :yuv420p)).to_s
+      @pixel_format = normalize_pixel_format(pixel_format)
       validate_subsampled_dimensions!
 
-      @codec = find_encoder
+      @codec, @named_encoder = find_encoder
       @stream = output.new_stream(@codec)
       @context = Native.codec.avcodec_alloc_context3(@codec)
       raise EncodingError, "avcodec_alloc_context3 returned NULL" if @context.null?
@@ -58,6 +71,7 @@ module LibAV
         Native::Layout.field_pointer(@frame, :frame, :data),
         Native::Layout.field_pointer(@frame, :frame, :linesize)
       )
+      Native.check(scaled, "sws_scale(video encode)") if scaled.negative?
       raise EncodingError, "sws_scale converted #{scaled} rows, expected #{@height}" unless scaled == @height
 
       Native::Layout.write_int64(@frame, :frame, :pts, @frame_index)
@@ -109,8 +123,10 @@ module LibAV
 
     def configure_private_options(crf:, preset:, codec_options:)
       private_data = Native::Layout.read_pointer(@context, :codec_context, :priv_data)
-      set_option(private_data, "crf", crf) if CRF_CODECS.include?(@codec_name) && !crf.nil?
-      set_option(private_data, "preset", preset) if PRESET_CODECS.include?(@codec_name) && !preset.nil?
+      set_option(private_data, "crf", crf) if
+        @named_encoder && CRF_CODECS.include?(@codec_name) && !crf.nil?
+      set_option(private_data, "preset", preset) if
+        @named_encoder && PRESET_CODECS.include?(@codec_name) && !preset.nil?
       codec_options.each { |name, value| set_option(private_data, name, value) }
     end
 
@@ -176,8 +192,11 @@ module LibAV
       end
       names.each do |name|
         encoder = Native.codec.avcodec_find_encoder_by_name(name)
-        return encoder unless encoder.null?
+        return [encoder, true] unless encoder.null?
       end
+      encoder = Native.codec.avcodec_find_encoder(CODEC_IDS.fetch(@codec_name))
+      return [encoder, false] unless encoder.null?
+
       raise EncodingError, "FFmpeg does not provide a #{names.join(" or ")} encoder"
     end
 
@@ -210,6 +229,11 @@ module LibAV
       return if @width.even? && @height.even?
 
       raise ArgumentError, "yuv420p requires even width and height"
+    end
+
+    def normalize_pixel_format(pixel_format)
+      requested = (pixel_format || DEFAULT_PIXEL_FORMATS.fetch(@codec_name, :yuv420p)).to_s
+      PIXEL_FORMAT_ALIASES.fetch(@codec_name, {}).fetch(requested, requested)
     end
 
     def validate_pixel_count!

@@ -21,4 +21,12 @@ RSpec.describe LibAV do
     expect { described_class.log_level = :unknown }.to raise_error(ArgumentError, /log level/)
     described_class.log_level = :warn
   end
+
+  it "retains the native log callback for the process lifetime" do
+    callback = LibAV::Native.instance_variable_get(:@log_callback)
+    expect(callback).to be_a(Proc)
+
+    GC.start
+    expect(LibAV::Native.instance_variable_get(:@log_callback)).to equal(callback)
+  end
 end

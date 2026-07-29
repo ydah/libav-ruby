@@ -2,8 +2,6 @@
 
 module LibAV
   class AudioReader
-    CHANNEL_LAYOUT_SIZE = 24
-
     attr_reader :sample_rate, :channels, :duration
 
     def self.open(path)
@@ -155,7 +153,7 @@ module LibAV
                   else
                     format_duration
                   end
-      @output_layout = FFI::MemoryPointer.new(:char, CHANNEL_LAYOUT_SIZE, true)
+      @output_layout = FFI::MemoryPointer.new(:char, Native::AV_CHANNEL_LAYOUT_SIZE, true)
       Native.util.av_channel_layout_default(@output_layout, @channels)
     end
 

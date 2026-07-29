@@ -243,6 +243,7 @@ module LibAV
         Native::Layout.field_pointer(@frame, :frame, :linesize),
         0, frame_height, @destination_data, @destination_stride
       )
+      Native.check(rows, "sws_scale(video decode)") if rows.negative?
       raise Error, "sws_scale converted #{rows} rows, expected #{frame_height}" unless rows == frame_height
 
       data = frame_data(@rgba_size)
