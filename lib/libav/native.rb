@@ -84,6 +84,14 @@ module LibAV
         version >> 16
       end
 
+      def rational(value)
+        value = value.to_r
+        RationalValue.new.tap do |rational|
+          rational[:numerator] = value.numerator
+          rational[:denominator] = value.denominator
+        end
+      end
+
       private
 
       def bind_functions

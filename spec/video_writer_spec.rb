@@ -1,0 +1,59 @@
+# frozen_string_literal: true
+
+require "json"
+require "open3"
+require "tmpdir"
+
+RSpec.describe LibAV::VideoWriter do
+  def rgba_frame(width, height, red, green, blue)
+    [red, green, blue, 255].pack("C4") * (width * height)
+  end
+
+  def probe(path)
+    output, error, status = Open3.capture3(
+      "ffprobe", "-v", "error", "-show_streams", "-of", "json", path
+    )
+    raise error unless status.success?
+
+    JSON.parse(output).fetch("streams")
+  end
+
+  it "encodes packed RGBA frames into an MP4 video" do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "sync.mp4")
+      described_class.open(path, width: 64, height: 48, fps: 30, codec: :h264) do |writer|
+        6.times { |index| writer << rgba_frame(64, 48, index * 30, 20, 200) }
+      end
+
+      stream = probe(path).find { |candidate| candidate.fetch("codec_type") == "video" }
+      expect(stream).to include("width" => 64, "height" => 48)
+      expect(stream.fetch("nb_frames").to_i).to eq(6)
+    end
+  end
+
+  it "accepts dimensioned frames and rejects mismatched data" do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "validation.mp4")
+      writer = described_class.open(path, width: 16, height: 16, fps: 24)
+
+      expect do
+        writer << {width: 8, height: 16, data: rgba_frame(8, 16, 0, 0, 0)}
+      end.to raise_error(ArgumentError, /dimensions/)
+      expect { writer << "short" }.to raise_error(ArgumentError, /1024 bytes/)
+      writer.close
+    end
+  end
+
+  it "encodes through the bounded asynchronous queue" do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "async.mp4")
+      writer = described_class.open(path, width: 32, height: 24, fps: 24)
+      writer.async = true
+      8.times { |index| writer << rgba_frame(32, 24, 10, index * 20, 80) }
+      writer.close
+
+      stream = probe(path).find { |candidate| candidate.fetch("codec_type") == "video" }
+      expect(stream.fetch("nb_frames").to_i).to eq(8)
+    end
+  end
+end

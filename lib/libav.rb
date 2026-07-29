@@ -3,6 +3,8 @@
 require_relative "libav/version"
 require_relative "libav/errors"
 require_relative "libav/native"
+require_relative "libav/video_frame"
+require_relative "libav/video_writer"
 
 module LibAV
   class << self
