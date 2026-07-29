@@ -174,6 +174,28 @@ Audio input is converted with libswresample and accumulated in FFmpeg's
 `AVAudioFifo`, then submitted in the encoder's native frame size. Calls may
 therefore use any chunk size that contains complete interleaved samples.
 
+## Renderer integration
+
+[`examples/stagecraft_offscreen_to_mp4.rb`](examples/stagecraft_offscreen_to_mp4.rb)
+renders a Stagecraft scene offscreen and passes each returned `Texel::Image`
+directly to an asynchronous video writer:
+
+```sh
+ruby examples/stagecraft_offscreen_to_mp4.rb output.mp4
+```
+
+[`examples/vizcore_scene_to_mp4.rb`](examples/vizcore_scene_to_mp4.rb) runs a
+Vizcore scene with deterministic dummy audio analysis and encodes its software
+snapshots without temporary frame files:
+
+```sh
+ruby examples/vizcore_scene_to_mp4.rb path/to/scene.rb output.mp4
+```
+
+Both examples accept `WIDTH`, `HEIGHT`, `FPS`, and `FRAMES` environment
+variables. Their renderer gems are optional application dependencies and are
+not installed with libav-ruby.
+
 `AudioReader#read_samples` returns only the packed String.
 `AudioReader#each_chunk` yields the String and PTS instead of an `AudioFrame`.
 

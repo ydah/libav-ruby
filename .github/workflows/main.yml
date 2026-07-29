@@ -11,9 +11,9 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  ffmpeg-6:
     runs-on: ubuntu-24.04
-    name: Ruby ${{ matrix.ruby }}
+    name: FFmpeg 6 / Ruby ${{ matrix.ruby }}
     strategy:
       matrix:
         ruby:
@@ -30,12 +30,71 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            libfftw3-dev \
             ffmpeg libavcodec-dev libavformat-dev libavutil-dev \
             libswscale-dev libswresample-dev
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
           ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+      - name: Run the default task
+        run: bundle exec rake
+
+  ffmpeg-7-macos:
+    runs-on: macos-15
+    name: FFmpeg 7 / macOS
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install FFmpeg 7 and FFTW
+        run: |
+          brew install ffmpeg@7 fftw
+          echo "$(brew --prefix ffmpeg@7)/bin" >> "$GITHUB_PATH"
+          echo "LIBAV_LIBRARY_PATH=$(brew --prefix ffmpeg@7)/lib" >> "$GITHUB_ENV"
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
+          bundler-cache: true
+      - name: Run the default task
+        run: bundle exec rake
+
+  ffmpeg-7-windows:
+    runs-on: windows-2025
+    name: FFmpeg 7 / Windows
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Gyan FFmpeg 7 shared libraries and FFTW
+        shell: pwsh
+        run: |
+          $ffmpegArchive = Join-Path $env:RUNNER_TEMP "ffmpeg-7.1.1.zip"
+          $ffmpegRoot = Join-Path $env:RUNNER_TEMP "ffmpeg-7.1.1"
+          Invoke-WebRequest `
+            "https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-full_build-shared.zip" `
+            -OutFile $ffmpegArchive
+          $expected = "9F28727E8B472A04C1D2E520AAA425DCA82721B995139B35710091130EA6E699"
+          if ((Get-FileHash $ffmpegArchive -Algorithm SHA256).Hash -ne $expected) {
+            throw "FFmpeg archive checksum mismatch"
+          }
+          Expand-Archive $ffmpegArchive -DestinationPath $ffmpegRoot
+          $ffmpegBin = (Get-ChildItem $ffmpegRoot -Filter "avcodec-61.dll" -Recurse).DirectoryName
+
+          $fftwArchive = Join-Path $env:RUNNER_TEMP "fftw.zip"
+          $fftwRoot = Join-Path $env:RUNNER_TEMP "fftw"
+          Invoke-WebRequest "https://fftw.org/pub/fftw/fftw-3.3.5-dll64.zip" -OutFile $fftwArchive
+          Expand-Archive $fftwArchive -DestinationPath $fftwRoot
+          Copy-Item (Join-Path $fftwRoot "libfftw3-3.dll") (Join-Path $ffmpegBin "fftw3.dll")
+
+          "LIBAV_LIBRARY_PATH=$ffmpegBin" >> $env:GITHUB_ENV
+          $ffmpegBin >> $env:GITHUB_PATH
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
           bundler-cache: true
       - name: Run the default task
         run: bundle exec rake
