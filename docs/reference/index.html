@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reference Guide | libav-ruby</title>
+  <meta name="description" content="Frame-level Ruby bindings for FFmpeg video and audio encoding/decoding without subprocesses.">
+  <link rel="icon" href="../gem.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header>
+  <nav aria-label="Project">
+    <a class="brand" href="../"><img src="../gem.svg" width="36" height="36" alt="">libav-ruby</a>
+    <a href="https://github.com/ydah/libav-ruby">GitHub <span aria-hidden="true">↗</span></a>
+  </nav>
+</header>
+<main class="manual">
+  <aside><details open><summary>On this page</summary>
+<a href="#encode-video">Encode video</a>
+<a href="#decode-video">Decode video</a>
+<a href="#audio">Audio</a>
+<a href="#renderer-integration">Renderer integration</a>
+<a href="#errors-and-logging">Errors and logging</a>
+</details></aside>
+  <article>
+    <h1>Reference Guide</h1>
+    <p>Examples and options from the <a href="https://github.com/ydah/libav-ruby#readme">libav-ruby README on main</a>. Check the <a href="https://rubygems.org/gems/libav-ruby">published version</a> for release availability.</p>
+<h2 id="encode-video">Encode video</h2>
+<p>Input is packed RGBA bytes, a <code>{width:, height:, data:}</code> Hash, or any object
+with <code>width</code>, <code>height</code>, and <code>data</code> methods. A <code>Texel::Image</code> is accepted when
+it has four channels and <code>dtype: :u8</code>, which is the format returned by
+Stagecraft's offscreen renderer.</p>
+<pre><code class="language-ruby">require &quot;libav&quot;
+
+width = 1_280
+height = 720
+
+LibAV::VideoWriter.open(
+  &quot;output.mp4&quot;,
+  width: width,
+  height: height,
+  fps: 60,
+  codec: :h264,
+  crf: 18,
+  preset: &quot;medium&quot;
+) do |writer|
+  frames.each do |rgba|
+    writer &lt;&lt; rgba
+  end
+end
+</code></pre>
+<p>Supported video codec names are <code>:h264</code>, <code>:hevc</code>, <code>:vp9</code>, <code>:prores</code>, and
+<code>:png</code>. The matching encoder must be present in the system FFmpeg build.
+H.264/HEVC use <code>yuv420p</code> by default, ProRes uses <code>yuv422p10le</code>, and PNG uses
+<code>rgba</code>. For ProRes, <code>pixel_format: :rgba</code> selects alpha-preserving
+<code>yuva444p10le</code>, while <code>:yuv444p</code> selects <code>yuv444p10le</code>. Extra keyword options
+are forwarded to the codec's FFmpeg option set; underscores in Ruby keyword
+names become hyphens.</p>
+<p>For a PNG sequence, use a numbered output pattern:</p>
+<pre><code class="language-ruby">LibAV::VideoWriter.open(
+  &quot;frames/frame-%06d.png&quot;,
+  width: 640,
+  height: 480,
+  fps: 30,
+  codec: :png
+) { |writer| frames.each { |frame| writer &lt;&lt; frame } }
+</code></pre>
+<h3>Async encoding</h3>
+<p>Async mode overlaps rendering and encoding with a bounded queue of four
+frames. Input strings are copied before being queued.</p>
+<pre><code class="language-ruby">writer = LibAV::VideoWriter.open(
+  &quot;output.mp4&quot;, width: 1_280, height: 720, fps: 60
+)
+writer.async = true
+frames.each { |frame| writer &lt;&lt; frame }
+writer.close
+</code></pre>
+<p>An encoder-thread exception is re-raised by <code>push</code> or <code>close</code>.</p>
+<h2 id="decode-video">Decode video</h2>
+<p><code>read_frame</code> returns a <code>LibAV::VideoFrame</code> with <code>width</code>, <code>height</code>, <code>data</code>, and
+<code>pts</code>. <code>data</code> is a packed RGBA String.</p>
+<pre><code class="language-ruby">LibAV::VideoReader.open(&quot;input.mp4&quot;) do |reader|
+  puts &quot;#{reader.width}x#{reader.height} at #{reader.fps} fps&quot;
+
+  reader.each_frame do |frame, pts_seconds|
+    texture.update(frame.data)
+  end
+
+  reader.seek(12.5)
+  frame = reader.read_frame
+end
+</code></pre>
+<p>Pass <code>frame_type: :texel</code> to return <code>Texel::Image</code> objects instead. Texel is an
+optional dependency and must be installed separately by applications using
+this mode. Timestamps remain the second value yielded by <code>each_frame</code>.</p>
+<pre><code class="language-ruby">LibAV::VideoReader.open(&quot;input.mp4&quot;, frame_type: :texel) do |reader|
+  reader.each_frame { |image, pts| texture.update(image) }
+end
+</code></pre>
+<p>Set <code>reader.reuse_buffer = true</code> to keep replacing the same decoded String.
+Previously returned frames then observe later decoded data, so this mode is
+intended for immediate uploads or other zero-retention processing.
+Buffer reuse is unavailable with immutable Texel output.</p>
+<p><code>fps</code>, <code>duration</code>, and <code>frame_count</code> are container metadata or estimates and
+can be <code>nil</code> when the input does not provide enough timing information.</p>
+<h2 id="audio">Audio</h2>
+<p>Add an AAC or Opus track by passing audio options when the video writer is
+opened. <code>push_audio</code> accepts packed, interleaved native-endian f32 PCM in
+arbitrary sample-aligned chunks, or an Array of floats.</p>
+<pre><code class="language-ruby">LibAV::VideoWriter.open(
+  &quot;music-video.mp4&quot;,
+  width: 1_920,
+  height: 1_080,
+  fps: 60,
+  audio: {
+    codec: :aac,
+    sample_rate: 48_000,
+    channels: 2,
+    bitrate: 192_000
+  }
+) do |writer|
+  writer.push_audio(pcm_f32_stereo)
+  frames.each { |frame| writer &lt;&lt; frame }
+end
+</code></pre>
+<p>Audio-only files use <code>AudioWriter</code>. WAV defaults to f32 PCM, WebM/Ogg/Opus
+containers default to Opus, and other containers default to AAC. A WebM
+<code>VideoWriter</code> audio track also defaults to Opus when <code>audio[:codec]</code> is
+omitted.</p>
+<pre><code class="language-ruby">LibAV::AudioWriter.open(
+  &quot;tone.wav&quot;, sample_rate: 48_000, channels: 2
+) { |writer| writer &lt;&lt; pcm }
+
+LibAV::AudioReader.open(&quot;tone.wav&quot;) do |reader|
+  reader.seek(1.5)
+  reader.each_frame do |frame, pts_seconds|
+    consume(frame.data, frame.samples)
+  end
+end
+</code></pre>
+<p>Audio input is converted with libswresample and accumulated in FFmpeg's
+<code>AVAudioFifo</code>, then submitted in the encoder's native frame size. Calls may
+therefore use any chunk size that contains complete interleaved samples.</p>
+<p><code>AudioReader#seek</code> performs a backward native seek, discards decoded audio
+before the requested time, and trims the first overlapping frame to a sample
+boundary.</p>
+<h2 id="renderer-integration">Renderer integration</h2>
+<p><a href="https://github.com/ydah/libav-ruby/blob/main/examples/stagecraft_offscreen_to_mp4.rb"><code>examples/stagecraft_offscreen_to_mp4.rb</code></a>
+renders a Stagecraft scene offscreen and passes each returned <code>Texel::Image</code>
+directly to an asynchronous video writer:</p>
+<pre><code class="language-sh">ruby examples/stagecraft_offscreen_to_mp4.rb output.mp4
+</code></pre>
+<p><a href="https://github.com/ydah/libav-ruby/blob/main/examples/vizcore_scene_to_mp4.rb"><code>examples/vizcore_scene_to_mp4.rb</code></a> runs a
+Vizcore scene with deterministic dummy audio analysis and encodes its software
+snapshots without temporary frame files:</p>
+<pre><code class="language-sh">ruby examples/vizcore_scene_to_mp4.rb path/to/scene.rb output.mp4
+</code></pre>
+<p>Both examples accept <code>WIDTH</code>, <code>HEIGHT</code>, <code>FPS</code>, and <code>FRAMES</code> environment
+variables. Their renderer gems are optional application dependencies and are
+not installed with libav-ruby.</p>
+<p><code>AudioReader#read_samples</code> returns only the packed String.
+<code>AudioReader#each_chunk</code> yields the String and PTS instead of an <code>AudioFrame</code>.</p>
+<h2 id="errors-and-logging">Errors and logging</h2>
+<p>Negative FFmpeg return codes become <code>LibAV::NativeError</code> instances with the
+native error string, numeric code, and operation name. EAGAIN and EOF remain
+internal control flow. Public objects have idempotent <code>close</code> methods, and all
+block-form <code>open</code> methods close in an <code>ensure</code>.</p>
+<p>FFmpeg logs are forwarded to <code>LibAV.logger</code>. The default logger writes warnings
+and errors to stderr.</p>
+<pre><code class="language-ruby">LibAV.logger = my_logger
+LibAV.log_level = :info
+</code></pre>
+<p>Levels are <code>:quiet</code>, <code>:panic</code>, <code>:fatal</code>, <code>:error</code>, <code>:warn</code>, <code>:info</code>,
+<code>:verbose</code>, <code>:debug</code>, and <code>:trace</code>. Set <code>LibAV.logger = nil</code> to discard logs.</p>
+  </article>
+</main>
+<footer>
+  <a href="https://rubygems.org/gems/libav-ruby">RubyGems</a>
+  <a href="https://github.com/ydah/libav-ruby#readme">README</a>
+  <a href="https://github.com/ydah/libav-ruby/issues">Issues</a>
+</footer>
+</body>
+</html>
