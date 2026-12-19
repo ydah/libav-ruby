@@ -23,7 +23,7 @@ jobs:
           - '4.0'
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Install FFmpeg libraries
@@ -34,7 +34,7 @@ jobs:
             ffmpeg libavcodec-dev libavformat-dev libavutil-dev \
             libswscale-dev libswresample-dev
       - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
@@ -51,7 +51,7 @@ jobs:
     runs-on: macos-15
     name: FFmpeg 7 / macOS
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Install FFmpeg 7 and FFTW
@@ -60,7 +60,7 @@ jobs:
           echo "$(brew --prefix ffmpeg@7)/bin" >> "$GITHUB_PATH"
           echo "LIBAV_LIBRARY_PATH=$(brew --prefix ffmpeg@7)/lib" >> "$GITHUB_ENV"
       - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: '4.0'
           bundler-cache: true
@@ -77,7 +77,7 @@ jobs:
     runs-on: windows-2025
     name: FFmpeg 7 / Windows
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Install Gyan FFmpeg 7 shared libraries and FFTW
@@ -108,7 +108,7 @@ jobs:
           "RUBY_DLL_PATH=$ffmpegBin" >> $env:GITHUB_ENV
           $ffmpegBin >> $env:GITHUB_PATH
       - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: '4.0'
           bundler-cache: true
